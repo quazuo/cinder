@@ -69,6 +69,7 @@ class VulkanRenderer {
 
     // resource creation state
     set<ResourceHandle> compute_accessed_resources;
+    set<ResourceHandle> attachment_resources;
 
     // command recording state
     set<ResourceHandle> unbarriered_gfx_written_resources;

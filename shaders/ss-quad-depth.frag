@@ -30,12 +30,11 @@ layout (push_constant) uniform PushResourceIDs {
 float linearize_depth(float d) {
     float z_near = ubos[constants.general_ubo_id].misc.z_near;
     float z_far  = ubos[constants.general_ubo_id].misc.z_far;
-
     return z_near * z_far / (z_far + d * (z_near - z_far));
 }
 
 void main() {
-    float depth = texture(bindless_samplers_2d_array[constants.sampled_tex_id], vec3(tex_coords, float(constants.layer))).r;
-    float linearized = linearize_depth(depth);
+    const float depth = texture(bindless_samplers_2d_array[constants.sampled_tex_id], vec3(tex_coords, float(constants.layer))).r;
+    const float linearized = linearize_depth(depth);
     out_color = vec4(depth); // vec4(depth == 1.0 ? 1.0 : 0.0);
 }

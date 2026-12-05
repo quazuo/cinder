@@ -28,20 +28,20 @@ layout (set = BINDLESS_SET, binding = BINDLESS_UBO_BINDING) uniform UniformBuffe
     MiscData misc;
 } ubos[];
 
-void main() {
-    const uint ubo_id = constants.general_ubo_id;
+#define GENERAL_UBO ubos[constants.general_ubo_id]
 
-    const mat4 model = ubos[ubo_id].matrices.model * inInstanceTransform;
-    const mat4 mvp = ubos[ubo_id].matrices.proj * ubos[ubo_id].matrices.view * model;
+void main() {
+    const mat4 model = GENERAL_UBO.matrices.model * inInstanceTransform;
+    const mat4 mvp = GENERAL_UBO.matrices.proj * GENERAL_UBO.matrices.view * model;
 
     gl_Position = mvp * vec4(inPosition, 1.0);
 
     worldPosition = model * vec4(inPosition, 1.0);
     fragTexCoord = inTexCoord;
 
-    mat3 normal_matrix = transpose(inverse(mat3(model)));
-    vec3 T = normalize(normal_matrix * inTangent);
-    vec3 B = normalize(normal_matrix * inBitangent);
-    vec3 N = normalize(normal_matrix * inNormal);
+    const mat3 normal_matrix = transpose(inverse(mat3(model)));
+    const vec3 T = normalize(normal_matrix * inTangent);
+    const vec3 B = normalize(normal_matrix * inBitangent);
+    const vec3 N = normalize(normal_matrix * inNormal);
     TBN = mat3(T, B, N);
 }

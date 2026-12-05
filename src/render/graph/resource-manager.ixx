@@ -99,7 +99,7 @@ class ResourceManager {
     map<ResourceHandle, std::vector<ResourceHandle>> duplicated_resource_proxy_map;
     map<ResourceHandle, ResourceHandle> parent_proxy_handles; // todo: this REALLY sucks..
 
-    vector<vector<ResourceVariant>> queued_for_removal_resources; // one queue for each frame in flight
+    vector<vector<ResourceVariant>> resource_removal_queues; // one queue for each frame in flight
 
     // bindless resources
 
@@ -134,8 +134,7 @@ public:
         auto& resource_map = get_resource_map<T>();
 
         if (resource_map.contains(handle)) {
-            auto& removal_queue = queued_for_removal_resources[renderer_ctx.get().current_frame_idx];
-            removal_queue.emplace_back(std::move(resource_map.extract(handle).mapped()));
+            get_curr_removal_queue().emplace_back(std::move(resource_map.extract(handle).mapped()));
         }
 
         resource_map.emplace(handle, std::move(resource));
@@ -313,7 +312,8 @@ public:
 
 private:
     auto get_duplicated_resource_handle(const ResourceHandle handle) const -> ResourceHandle {
-        return duplicated_resource_proxy_map.at(handle)[renderer_ctx.get().current_frame_idx];
+        const auto& duplicated_resources = duplicated_resource_proxy_map.at(handle);
+        return duplicated_resources[renderer_ctx.get().current_frame_idx % duplicated_resources.size()];
     }
 
     template <typename T, typename Self>
@@ -354,6 +354,10 @@ private:
         const auto handle = handle_prio_queue.top();
         handle_prio_queue.pop();
         return handle;
+    }
+
+    auto get_curr_removal_queue() -> vector<ResourceVariant>& {
+        return resource_removal_queues[renderer_ctx.get().current_frame_idx % resource_removal_queues.size()];
     }
 };
 } // zrx

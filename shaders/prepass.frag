@@ -15,6 +15,5 @@ layout (push_constant) uniform PushResourceIDs {
 
 void main() {
     outNormal = normalize(normal);
-
     outPos = fragPos;
 }

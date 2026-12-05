@@ -69,11 +69,11 @@ void Engine::tick() {
 
     glfwGetWindowSize(window, &window_size.x, &window_size.y);
 
+    renderer.run_render_graph();
+
     if (old_render_frame_settings != render_frame_settings) {
         build_render_graph();
     }
-
-    renderer.run_render_graph();
 
     is_first_frame = false;
 }
@@ -87,7 +87,7 @@ void Engine::register_render_graph_resources() {
     scene_model->register_render_graph_resources(renderer);
 
     renderer.add_frame_begin_action([&](const FrameBeginActionContext &fba_ctx) {
-        Buffer& buffer = fba_ctx.resource_manager.get().get<Buffer>(scene_model->get_mesh_descriptions_buffer());
+        const Buffer& buffer = fba_ctx.resource_manager.get().get<Buffer>(scene_model->get_mesh_descriptions_buffer());
         const auto& mds = scene_model->get_mesh_descriptions();
         buffer.copy_from_ptr(mds.data(), mds.size() * sizeof(decltype(mds[0])));
     });
@@ -449,7 +449,7 @@ void Engine::build_render_graph() {
     } else {
         final_node_handle = render_graph.add_node(RenderNodeGraphics {
             .name = "final-unblurred",
-            .bound_resources = {rr[Tex_BasePass]},
+            .bound_resources = {rr[Tex_BasePass], rr[Tex_SSAO]},
             .color_targets = {FINAL_IMAGE_HANDLE},
             .body = [&](RenderPassContext &ctx) {
                 ctx.bind_pipeline(rr[Pipe_SsQuad]);
@@ -458,21 +458,26 @@ void Engine::build_render_graph() {
                 ctx.draw(rr[VB_ScreenSpaceQuad], screen_space_quad_vertices.size(), 1, 0, 0);
 
                 if (render_frame_settings.show_debug_quad) {
-                    ctx.bind_pipeline(rr[Pipe_SsQuadDepth]);
-                    ctx.bind_resources({rr[UBO_General], rr[Tex_Shadowmap]});
-
                     constexpr vk::ShaderStageFlags stages = vk::ShaderStageFlagBits::eVertex | vk::ShaderStageFlagBits::eFragment;
 
-                    ctx.push_constants(array<float, 5> { 0, 0.5, 0.5, 1, 0 }, stages);
-                    ctx.draw(rr[VB_ScreenSpaceQuad], screen_space_quad_vertices.size(), 1, 0, 0);
+                    // ctx.bind_pipeline(rr[Pipe_SsQuadDepth]);
+                    // ctx.bind_resources({rr[UBO_General], rr[Tex_Shadowmap]});
+                    //
+                    // ctx.push_constants(array<float, 5> { 0, 0.5, 0.5, 1, 0 }, stages);
+                    // ctx.draw(rr[VB_ScreenSpaceQuad], screen_space_quad_vertices.size(), 1, 0, 0);
+                    //
+                    // ctx.push_constants(array<float, 5> { 0.5, 1, 0.5, 1, 1 }, stages);
+                    // ctx.draw(rr[VB_ScreenSpaceQuad], screen_space_quad_vertices.size(), 1, 0, 0);
+                    //
+                    // ctx.push_constants(array<float, 5> { 0, 0.5, 0, 0.5, 2 }, stages);
+                    // ctx.draw(rr[VB_ScreenSpaceQuad], screen_space_quad_vertices.size(), 1, 0, 0);
+                    //
+                    // ctx.push_constants(array<float, 5> { 0.5, 1, 0, 0.5, 3 }, stages);
+                    // ctx.draw(rr[VB_ScreenSpaceQuad], screen_space_quad_vertices.size(), 1, 0, 0);
 
-                    ctx.push_constants(array<float, 5> { 0.5, 1, 0.5, 1, 1 }, stages);
-                    ctx.draw(rr[VB_ScreenSpaceQuad], screen_space_quad_vertices.size(), 1, 0, 0);
-
-                    ctx.push_constants(array<float, 5> { 0, 0.5, 0, 0.5, 2 }, stages);
-                    ctx.draw(rr[VB_ScreenSpaceQuad], screen_space_quad_vertices.size(), 1, 0, 0);
-
-                    ctx.push_constants(array<float, 5> { 0.5, 1, 0, 0.5, 3 }, stages);
+                    ctx.bind_pipeline(rr[Pipe_SsQuadDepth]);
+                    ctx.bind_resources({rr[UBO_General], rr[Tex_SSAO]});
+                    ctx.push_constants(array<float, 5> { 0, 1, 1, 1, 0 }, stages);
                     ctx.draw(rr[VB_ScreenSpaceQuad], screen_space_quad_vertices.size(), 1, 0, 0);
                 }
             },

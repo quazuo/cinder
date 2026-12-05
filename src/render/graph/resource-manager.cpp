@@ -16,7 +16,7 @@ BindlessHandle::IDType BindlessHandle::next_free_handle_id = 0;
 BindlessHandle::IDType BindlessHandle::next_free_special_handle_id = -1;
 
 ResourceManager::ResourceManager(const RendererContext& ctx, const uint32_t frames_in_flight)
-    : renderer_ctx(ctx), frames_in_flight(frames_in_flight), queued_for_removal_resources(frames_in_flight)
+    : renderer_ctx(ctx), frames_in_flight(frames_in_flight), resource_removal_queues(frames_in_flight)
 {
     for (uint32_t i = 0; i < BINDLESS_ARRAY_SIZE; i++) {
         free_bindless_handles.push(BindlessHandle::get_new());
@@ -88,7 +88,7 @@ ResourceManager::ResourceManager(const RendererContext& ctx, const uint32_t fram
 
 void ResourceManager::clear_removal_queue() {
     // todo - not sure if that's correct...
-    queued_for_removal_resources[renderer_ctx.get().current_frame_idx].clear();
+    get_curr_removal_queue().clear();
 }
 
 void ResourceManager::recreate(const ResourceHandle handle) {

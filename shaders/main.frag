@@ -30,7 +30,10 @@ layout(set = BINDLESS_SET, binding = BINDLESS_UBO_BINDING) uniform GeneralUnifor
 
 layout(set = BINDLESS_SET, binding = BINDLESS_UBO_BINDING) uniform MeshDescriptionUniforms {
     MeshDescription md[MAX_MODEL_MESH_COUNT];
-} mesh_descriptions[];
+} mesh_desc_ubos[];
+
+#define GENERAL_UBO   ubos[constants.general_ubo_id]
+#define MESH_DESC_UBO mesh_desc_ubos[constants.mesh_desc_ubo_id]
 
 vec4 sample_texture_with_fallback(uint tex_id, vec2 tex_coord) {
     if (tex_id == 0xffffffff) {
@@ -49,7 +52,7 @@ vec4 sample_texture_layer_with_fallback(uint tex_id, vec2 tex_coord, uint layer)
 }
 
 vec3 get_normal() {
-    const MeshDescription mesh_desc = mesh_descriptions[constants.mesh_desc_ubo_id].md[constants.mesh_id];
+    const MeshDescription mesh_desc = MESH_DESC_UBO.md[constants.mesh_id];
     vec3 normal = sample_texture_with_fallback(mesh_desc.normal_id, fragTexCoord).rgb;
     normal = normalize(normal * 2.0 - 1.0);
     normal = normalize(TBN * normal);
@@ -57,8 +60,7 @@ vec3 get_normal() {
 }
 
 float get_blurred_ssao() {
-    uint ubo_id = constants.general_ubo_id;
-    vec2 texCoord = gl_FragCoord.xy / vec2(ubos[ubo_id].window.width, ubos[ubo_id].window.height);
+    vec2 texCoord = gl_FragCoord.xy / vec2(GENERAL_UBO.window.width, GENERAL_UBO.window.height);
 
     vec2 texelSize = vec2(1.0) / vec2(textureSize(bindless_samplers[constants.ssao_tex_id], 0));
     float result = 0.0;
@@ -74,29 +76,27 @@ float get_blurred_ssao() {
 }
 
 float calc_shadow(vec2 texel_offset, uint layer) {
-    const uint ubo_id = constants.general_ubo_id;
+    const vec2 shadowmap_texel_size = vec2(1.0f / 2048.0f); // textureSize(bindless_samplers[constants.shadowmap_id], 0).xy;
+    const vec2 tex_coord_offset = texel_offset * shadowmap_texel_size;
 
-    vec2 shadowmap_texel_size = vec2(1.0f / 2048.0f); // textureSize(bindless_samplers[constants.shadowmap_id], 0).xy;
-    vec2 tex_coord_offset = texel_offset * shadowmap_texel_size;
-
-    vec4 light_space_pos = ubos[ubo_id].light.cascade_pxv_mats[layer] * worldPosition;
+    const vec4 light_space_pos = GENERAL_UBO.light.cascade_pxv_mats[layer] * worldPosition;
     vec3 proj_coords = light_space_pos.xyz / light_space_pos.w;
     proj_coords.xy = proj_coords.xy * 0.5 + 0.5;
     proj_coords.y = 1.0f - proj_coords.y;
 
-    vec3 normal = get_normal();
-    vec3 light_direction = ubos[ubo_id].light.direction;
-    float bias_weight_1  = ubos[ubo_id].misc.bias_weight_1;
-    float bias_weight_2  = ubos[ubo_id].misc.bias_weight_2;
-    float texel_world_size = ubos[ubo_id].light.cascade_infos[layer].texel_world_size;
-    float bias = max(
+    const vec3 normal = get_normal();
+    const vec3 light_direction   = GENERAL_UBO.light.direction;
+    const float bias_weight_1    = GENERAL_UBO.misc.bias_weight_1;
+    const float bias_weight_2    = GENERAL_UBO.misc.bias_weight_2;
+    const float texel_world_size = GENERAL_UBO.light.cascade_infos[layer].texel_world_size;
+    const float bias = max(
         bias_weight_1 * texel_world_size * (1.0 - dot(normal, light_direction)),
         bias_weight_2 * texel_world_size
     );
 
-    float closest_depth = sample_texture_layer_with_fallback(constants.shadowmap_id, proj_coords.xy + tex_coord_offset, layer).r;
-    float current_depth = proj_coords.z;
-    float shadow = current_depth - bias > closest_depth ? 1.0 : 0.0;
+    const float closest_depth = sample_texture_layer_with_fallback(constants.shadowmap_id, proj_coords.xy + tex_coord_offset, layer).r;
+    const float current_depth = proj_coords.z;
+    const float shadow = current_depth - bias > closest_depth ? 1.0 : 0.0;
 
     return shadow;
 }
@@ -118,30 +118,29 @@ float calc_shadow_with_pcf(uint layer) {
 }
 
 void main() {
-    const MeshDescription mesh_desc = mesh_descriptions[constants.mesh_desc_ubo_id].md[constants.mesh_id];
-    const uint ubo_id = constants.general_ubo_id;
+    const MeshDescription mesh_desc = MESH_DESC_UBO.md[constants.mesh_id];
 
-    vec4 base_color = sample_texture_with_fallback(mesh_desc.base_color_id, fragTexCoord);
+    const vec4 base_color = sample_texture_with_fallback(mesh_desc.base_color_id, fragTexCoord);
     if (base_color.a < 0.1) discard;
 
     vec3 normal = sample_texture_with_fallback(mesh_desc.normal_id, fragTexCoord).rgb;
     normal = normalize(normal * 2.0 - 1.0);
     normal = normalize(TBN * normal);
 
-    vec3 orm = sample_texture_with_fallback(mesh_desc.orm_id, fragTexCoord).rgb;
-    float ao = ubos[ubo_id].misc.use_ssao == 1u ? get_blurred_ssao() : orm.r;
-    float roughness = orm.g;
-    float metallic = orm.b;
+    const vec3 orm = sample_texture_with_fallback(mesh_desc.orm_id, fragTexCoord).rgb;
+    const float ao = GENERAL_UBO.misc.use_ssao == 1u ? get_blurred_ssao() : orm.r;
+    const float roughness = orm.g;
+    const float metallic = orm.b;
 
     // light related values
-    vec3 light_dir = normalize(ubos[ubo_id].light.direction);
-    vec3 light_color = ubos[ubo_id].light.intensity * ubos[ubo_id].light.color;
+    const vec3 light_dir = normalize(GENERAL_UBO.light.direction);
+    const vec3 light_color = GENERAL_UBO.light.intensity * GENERAL_UBO.light.color;
 
     // utility vectors
-    vec3 view = normalize(ubos[ubo_id].misc.camera_pos - worldPosition.xyz);
-    vec3 halfway = normalize(view + light_dir);
+    const vec3 view = normalize(GENERAL_UBO.misc.camera_pos - worldPosition.xyz);
+    const vec3 halfway = normalize(view + light_dir);
 
-    vec3 ambient = /* vec3(0.03) * */ base_color.rgb * ao;
+    const vec3 ambient = /* vec3(0.03) * */ base_color.rgb * ao;
 
     vec3 color = ambient;
 
@@ -153,16 +152,16 @@ void main() {
 
     // select CSM cascade
     const uint CASCADE_COUNT = 4;
-    vec4 frag_pos_view_space = ubos[ubo_id].matrices.view * vec4(worldPosition.xyz, 1.0);
-    float depth = abs(frag_pos_view_space.z);
+    const vec4 frag_pos_view_space = GENERAL_UBO.matrices.view * vec4(worldPosition.xyz, 1.0);
+    const float depth = abs(frag_pos_view_space.z);
     uint layer = 0;
     float lerp_alpha_with_lower = 0.0f;
     float lerp_alpha_with_upper = 0.0f;
 
     for (uint i = 0; i < CASCADE_COUNT; i++) {
-        const float lower_cascade_z_far = ubos[ubo_id].light.cascade_infos[i - 1].z_far;
-        const float cascade_z_far = ubos[ubo_id].light.cascade_infos[i].z_far;
-        const float blend_threshold = ubos[ubo_id].light.cascade_blend_threshold;
+        const float lower_cascade_z_far = GENERAL_UBO.light.cascade_infos[i - 1].z_far;
+        const float cascade_z_far = GENERAL_UBO.light.cascade_infos[i].z_far;
+        const float blend_threshold = GENERAL_UBO.light.cascade_blend_threshold;
 
         if (depth < cascade_z_far) {
             layer = i;

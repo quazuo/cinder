@@ -451,7 +451,7 @@ void VulkanRenderer::render_gui_section() {
             });
         }
 
-        const auto& frame = frame_resources[ctx.current_frame_idx];
+        const auto& frame = frame_resources[ctx.current_frame_idx % MAX_FRAMES_IN_FLIGHT];
 
         const std::array colors {
             ImCol32(0xFF, 0x59, 0x5E, 0xFF),
@@ -515,11 +515,14 @@ void VulkanRenderer::create_render_graph_resources() {
     const set<ResourceHandle> prev_compute_accessed_resources = compute_accessed_resources;
     compute_accessed_resources = gather_compute_accessed_resources();
 
+    const set<ResourceHandle> prev_attachment_resources = attachment_resources;
+    attachment_resources = gather_attachment_resources();
+
     for (const auto& res_handle : resource_manager->get_all_resource_handles_range()) {
         if (res_handle == FINAL_IMAGE_HANDLE) continue;
 
-        const bool requires_recreate = compute_accessed_resources.contains(res_handle)
-                                       != prev_compute_accessed_resources.contains(res_handle);
+        const bool requires_recreate = compute_accessed_resources.contains(res_handle) != prev_compute_accessed_resources.contains(res_handle)
+                                    || attachment_resources.contains(res_handle) != prev_attachment_resources.contains(res_handle);
 
         if (!requires_recreate && resource_manager->has_attached_resource(res_handle)) continue;
 
@@ -563,7 +566,6 @@ void VulkanRenderer::create_resource(const ResourceHandle handle, const External
                        | vk::ImageUsageFlagBits::eTransferDst
                        | vk::ImageUsageFlagBits::eSampled;
 
-    const auto attachment_resources = gather_attachment_resources(); // todo: optimize this
     if (attachment_resources.contains(handle)) {
         usage_flags |= utils::img::get_format_attachment_type(description.format);
     }
@@ -604,7 +606,6 @@ void VulkanRenderer::create_resource(const ResourceHandle handle, const TargetTe
         usage_flags |= vk::ImageUsageFlagBits::eStorage;
     }
 
-    const auto attachment_resources = gather_attachment_resources(); // todo: optimize this
     if (attachment_resources.contains(handle)) {
         usage_flags |= utils::img::get_format_attachment_type(description.format);
         layout = vk::hasDepthComponent(description.format)
@@ -829,7 +830,7 @@ void VulkanRenderer::run_render_graph() {
 }
 
 void VulkanRenderer::record_graph_commands() {
-    const auto &command_buffer = *frame_resources[ctx.current_frame_idx].main_cmd_buffer;
+    const auto &command_buffer = *frame_resources[ctx.current_frame_idx % MAX_FRAMES_IN_FLIGHT].main_cmd_buffer;
 
     command_buffer.begin({});
 
@@ -863,9 +864,10 @@ void VulkanRenderer::record_graph_commands() {
 }
 
 void VulkanRenderer::record_graphics_node_commands(const RenderNodeHandle node_handle) {
-    const auto &command_buffer = *frame_resources[ctx.current_frame_idx].main_cmd_buffer;
-    const auto &time_query_pool = *frame_resources[ctx.current_frame_idx].time_query_pool;
-    const auto &node = render_graph->nodes().at(node_handle).get_graphics();
+    const auto& frame = frame_resources[ctx.current_frame_idx % MAX_FRAMES_IN_FLIGHT];
+    const auto& command_buffer = *frame.main_cmd_buffer;
+    const auto& time_query_pool = *frame.time_query_pool;
+    const auto& node = render_graph->nodes().at(node_handle).get_graphics();
 
     Logger::debug("recording gfx node: {}", node.name);
 
@@ -894,7 +896,7 @@ void VulkanRenderer::record_graphics_node_commands(const RenderNodeHandle node_h
 }
 
 void VulkanRenderer::record_node_rendering_commands(const RenderNodeHandle node_handle) const {
-    const auto &command_buffer = *frame_resources[ctx.current_frame_idx].main_cmd_buffer;
+    const auto &command_buffer = *frame_resources[ctx.current_frame_idx % MAX_FRAMES_IN_FLIGHT].main_cmd_buffer;
     const auto &node_info = render_graph->nodes().at(node_handle).get_graphics();
 
     utils::cmd::set_dynamic_states(command_buffer, get_node_target_extent(node_handle));
@@ -907,7 +909,7 @@ void VulkanRenderer::record_node_rendering_commands(const RenderNodeHandle node_
 }
 
 void VulkanRenderer::record_regenerate_mipmaps_commands(const RenderNodeHandle node_handle) {
-    const auto &command_buffer = *frame_resources[ctx.current_frame_idx].main_cmd_buffer;
+    const auto &command_buffer = *frame_resources[ctx.current_frame_idx % MAX_FRAMES_IN_FLIGHT].main_cmd_buffer;
     const auto &node = render_graph->nodes().at(node_handle).get_graphics();
 
     for (const auto color_target: node.color_targets) {
@@ -930,7 +932,7 @@ void VulkanRenderer::record_regenerate_mipmaps_commands(const RenderNodeHandle n
 }
 
 void VulkanRenderer::record_pre_partition_commands(const vector<RenderNodeHandle> &partition) {
-    const auto &command_buffer = *frame_resources[ctx.current_frame_idx].main_cmd_buffer;
+    const auto &command_buffer = *frame_resources[ctx.current_frame_idx % MAX_FRAMES_IN_FLIGHT].main_cmd_buffer;
 
     PipelineBarrierPack barriers;
 
@@ -1145,9 +1147,10 @@ void VulkanRenderer::record_pre_partition_commands(const vector<RenderNodeHandle
 }
 
 void VulkanRenderer::record_compute_node_commands(const RenderNodeHandle node_handle) {
-    const auto &command_buffer = *frame_resources[ctx.current_frame_idx].main_cmd_buffer;
-    const auto &time_query_pool = *frame_resources[ctx.current_frame_idx].time_query_pool;
-    const auto &node = render_graph->nodes().at(node_handle).get_compute();
+    const auto& frame = frame_resources[ctx.current_frame_idx % MAX_FRAMES_IN_FLIGHT];
+    const auto& command_buffer = *frame.main_cmd_buffer;
+    const auto& time_query_pool = *frame.time_query_pool;
+    const auto& node = render_graph->nodes().at(node_handle).get_compute();
 
     Logger::debug("recording compute node: {}", node.name);
 
@@ -1275,7 +1278,7 @@ void VulkanRenderer::do_frame_begin_actions() {
 }
 
 bool VulkanRenderer::start_frame() {
-    auto& frame = frame_resources[ctx.current_frame_idx];
+    auto& frame = frame_resources[ctx.current_frame_idx % MAX_FRAMES_IN_FLIGHT];
     const auto &sync = frame.sync;
 
     utils::sync::wait(ctx, *sync.render_finished_timeline_sem);
@@ -1287,7 +1290,7 @@ bool VulkanRenderer::start_frame() {
         }
 
         const auto node_count = ranges::distance(partitioned_nodes | ranges::views::join);
-        frame_resources[ctx.current_frame_idx].time_query_pool = make_unique<QueryPool>(
+        frame.time_query_pool = make_unique<QueryPool>(
                 ctx,
                 vk::QueryType::eTimestamp,
                 2 * node_count
@@ -1314,7 +1317,7 @@ bool VulkanRenderer::start_frame() {
 }
 
 void VulkanRenderer::end_frame() {
-    auto& frame = frame_resources[ctx.current_frame_idx];
+    auto& frame = frame_resources[ctx.current_frame_idx % MAX_FRAMES_IN_FLIGHT];
     const auto& sync = frame.sync;
 
     // submit the render graph's command buffer to the graphics queue
@@ -1349,6 +1352,6 @@ void VulkanRenderer::end_frame() {
         frame.prev_node_names.emplace_back(render_graph->nodes().at(node).name());
     }
 
-    ctx.current_frame_idx = (ctx.current_frame_idx + 1) % MAX_FRAMES_IN_FLIGHT;
+    ctx.current_frame_idx++;
 }
 } // zrx
